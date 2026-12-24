@@ -272,7 +272,7 @@ Rectangle {
 
     signal printFailed()
 
-    function print() {
+    function printDocument() {
         if (hasMessage && !html.print()) {
             pane.printFailed();
         }

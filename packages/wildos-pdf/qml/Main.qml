@@ -343,7 +343,7 @@ UI.AppWindow {
             openError = "";
         }
     }
-    function print() {
+    function printDocument() {
         if (!ready) {
             return;
         }
@@ -392,7 +392,7 @@ UI.AppWindow {
     Shortcut { sequence: StandardKey.Open; onActivated: window.openFile() }
     Shortcut { sequence: StandardKey.Save; enabled: window.ready; onActivated: window.save() }
     Shortcut { sequence: "Ctrl+Shift+S"; enabled: window.ready; onActivated: window.saveAs() }
-    Shortcut { sequence: StandardKey.Print; enabled: window.ready; onActivated: window.print() }
+    Shortcut { sequence: StandardKey.Print; enabled: window.ready; onActivated: window.printDocument() }
     Shortcut { sequence: StandardKey.Find; enabled: window.ready; onActivated: findBar.start() }
     Shortcut { sequences: [StandardKey.Undo]; enabled: PdfDocument.canUndo; onActivated: PdfDocument.undo() }
     Shortcut { sequences: [StandardKey.Redo, "Ctrl+Y"]; enabled: PdfDocument.canRedo; onActivated: PdfDocument.redo() }
@@ -684,7 +684,7 @@ UI.AppWindow {
                     iconName: "print"
                     tip: qsTr("Print")
                     enabled: window.ready
-                    onClicked: window.print()
+                    onClicked: window.printDocument()
                 }
                 ToolButton {
                     id: shareButton
@@ -731,7 +731,7 @@ UI.AppWindow {
                     { text: qsTr("Rotate right"), icon: "rotate", shortcut: "Ctrl+]", enabled: window.ready, run: () => pages.turn(1) },
                     { text: qsTr("Rotate left"), shortcut: "Ctrl+[", enabled: window.ready, run: () => pages.turn(-1) },
                     { separator: true },
-                    { text: qsTr("Print"), shortcut: "Ctrl+P", enabled: window.ready, run: () => window.print() },
+                    { text: qsTr("Print"), shortcut: "Ctrl+P", enabled: window.ready, run: () => window.printDocument() },
                     { text: qsTr("Show in Files"), enabled: window.ready, run: () => PdfDocument.showInFolder() },
                     { separator: true },
                     { text: qsTr("Close"), shortcut: "Ctrl+W", run: () => window.close() },
