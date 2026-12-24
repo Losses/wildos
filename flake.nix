@@ -81,9 +81,32 @@
             ];
           };
 
+          # Mail is written against the library versions Debian ships, and
+          # nixpkgs has moved past both APIs, so pin them here.
+          litehtml-06 = pkgs.litehtml.overrideAttrs {
+            version = "0.6";
+            src = pkgs.fetchFromGitHub {
+              owner = "litehtml";
+              repo = "litehtml";
+              rev = "v0.6";
+              hash = "sha256-9571d3k8RkzEpMWPuIejZ7njLmYstSwFUaSqT3sk6uQ=";
+            };
+          };
+          eds-356 = pkgs.evolution-data-server.overrideAttrs {
+            version = "3.56.2";
+            src = pkgs.fetchurl {
+              url = "mirror://gnome/sources/evolution-data-server/3.56/evolution-data-server-3.56.2.tar.xz";
+              hash = "sha256-307CmVDymnbqxvvg+BTEjSzvfT/bkFACpKiD3XYc6Tw=";
+            };
+            # Both patches target 3.60 code; the gsettings one is replaced
+            # by the wrapper's XDG_DATA_DIRS anyway.
+            patches = [ ];
+            prePatch = "";
+          };
+
           # Every app is a Qt Quick program over WildOS.UI, wrapped with the
           # bundle's icons and fonts; each adds only what it needs on top.
-          wildosApp = { name, extraInputs ? [ ], extraDataDirs ? [ ], cmakeFlags ? [ ], postPatch ? "", nixCflags ? "" }:
+          wildosApp = { name, extraInputs ? [ ], extraDataDirs ? [ ], cmakeFlags ? [ ], postPatch ? "", nixCflags ? "", extraWrapperArgs ? [ ] }:
             pkgs.stdenv.mkDerivation {
               pname = "wildos-${name}";
               version = "0.1.0";
@@ -111,7 +134,7 @@
               ] ++ extraInputs;
               qtWrapperArgs = [
                 "--prefix XDG_DATA_DIRS : ${lib.makeSearchPath "share" ([ fluent-icons wildos-fonts ] ++ extraDataDirs)}"
-              ];
+              ] ++ extraWrapperArgs;
             };
 
           apps = {
@@ -175,9 +198,26 @@
               name = "pdf";
               extraInputs = [ kde.qtkeychain pkgs.qt6Packages.poppler pkgs.speechd ];
             };
-            # Mail is left out for now: it is written against Debian's
-            # evolution-data-server 3.56 and litehtml 0.8, and nixpkgs ships
-            # newer ones that dropped the Camel and litehtml APIs it uses.
+            mail = wildosApp {
+              name = "mail";
+              extraInputs = [
+                kde.qtkeychain
+                kde.sonnet
+                kde.kstatusnotifieritem
+                litehtml-06
+                pkgs.gumbo
+                eds-356
+                pkgs.glib
+                pkgs.gpgme
+                pkgs.sqlite
+              ];
+              extraDataDirs = [ eds-356 pkgs.gsettings-desktop-schemas ];
+              # EDS 3.56 keeps its schemas in the old gsettings-schemas
+              # directory, which no hook adds to XDG_DATA_DIRS for us.
+              extraWrapperArgs = [
+                "--prefix XDG_DATA_DIRS : ${eds-356}/share/gsettings-schemas/${eds-356.name}"
+              ];
+            };
           };
         in
         apps // {
@@ -187,7 +227,7 @@
 
       apps = forAllSystems (system:
         let
-          names = [ "files" "notes" "archive" "terminal" "music" "videos" "voice" "taskmanager" "pdf" ];
+          names = [ "files" "notes" "archive" "terminal" "music" "videos" "voice" "taskmanager" "pdf" "mail" ];
         in
         nixpkgs.lib.genAttrs names (name: {
           type = "app";
