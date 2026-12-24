@@ -81,67 +81,120 @@
             ];
           };
 
-          wildos-files = pkgs.stdenv.mkDerivation {
-            pname = "wildos-files";
-            version = "0.1.0";
-            src = ./packages/wildos-files;
+          # Every app is a Qt Quick program over WildOS.UI, wrapped with the
+          # bundle's icons and fonts; each adds only what it needs on top.
+          wildosApp = { name, extraInputs ? [ ], extraDataDirs ? [ ], cmakeFlags ? [ ], postPatch ? "", nixCflags ? "" }:
+            pkgs.stdenv.mkDerivation {
+              pname = "wildos-${name}";
+              version = "0.1.0";
+              src = ./packages/wildos-${name};
+              inherit postPatch cmakeFlags;
+              NIX_CFLAGS_COMPILE = nixCflags;
+              nativeBuildInputs = [
+                pkgs.cmake
+                pkgs.ninja
+                pkgs.pkg-config
+                qt.wrapQtAppsHook
+                qt.qttools
+                kde.extra-cmake-modules
+              ];
+              buildInputs = [
+                qt.qtbase
+                qt.qtdeclarative
+                qt.qtsvg
+                qt.qtwayland
+                kde.kconfig
+                kde.kwindowsystem
+                wildos-ui
+                fluent-icons
+                wildos-fonts
+              ] ++ extraInputs;
+              qtWrapperArgs = [
+                "--prefix XDG_DATA_DIRS : ${lib.makeSearchPath "share" ([ fluent-icons wildos-fonts ] ++ extraDataDirs)}"
+              ];
+            };
 
-            postPatch = ''
-              substituteInPlace CMakeLists.txt \
-                --replace-fail "DESTINATION /etc/xdg" "DESTINATION etc/xdg"
-            '';
-
-            nativeBuildInputs = [
-              pkgs.cmake
-              pkgs.ninja
-              pkgs.pkg-config
-              qt.wrapQtAppsHook
-              qt.qttools
-              kde.extra-cmake-modules
-            ];
-            buildInputs = [
-              qt.qtbase
-              qt.qtdeclarative
-              qt.qtsvg
-              qt.qtmultimedia
-              qt.qtwebengine
-              qt.qtwayland
-              kde.kio
-              kde.ki18n
-              kde.solid
-              kde.kconfig
-              kde.kcoreaddons
-              kde.kservice
-              kde.kwindowsystem
-              kde.purpose
-              kde.karchive
-              kde.kfilemetadata
-              pkgs.libarchive
-              pkgs.libseccomp
-              wildos-ui
-              fluent-icons
-              wildos-fonts
-              kde.kio-extras
-              pkgs.jetbrains-mono
-            ];
-            cmakeFlags = [ "-DWILDOS_FILES_TESTS=OFF" ];
-
-            qtWrapperArgs = [
-              "--prefix XDG_DATA_DIRS : ${lib.makeSearchPath "share" [ fluent-icons wildos-fonts kde.kio-extras pkgs.jetbrains-mono ]}"
-            ];
+          apps = {
+            files = wildosApp {
+              name = "files";
+              extraInputs = [
+                qt.qtmultimedia
+                qt.qtwebengine
+                kde.kio
+                kde.ki18n
+                kde.solid
+                kde.kcoreaddons
+                kde.kservice
+                kde.purpose
+                kde.karchive
+                kde.kfilemetadata
+                pkgs.libarchive
+                pkgs.libseccomp
+                kde.kio-extras
+                pkgs.jetbrains-mono
+              ];
+              extraDataDirs = [ kde.kio-extras pkgs.jetbrains-mono ];
+              cmakeFlags = [ "-DWILDOS_FILES_TESTS=OFF" ];
+              postPatch = ''
+                substituteInPlace CMakeLists.txt \
+                  --replace-fail "DESTINATION /etc/xdg" "DESTINATION etc/xdg"
+              '';
+            };
+            notes = wildosApp {
+              name = "notes";
+              extraInputs = [ kde.kdbusaddons ];
+            };
+            archive = wildosApp {
+              name = "archive";
+              extraInputs = [ kde.kdbusaddons pkgs.libarchive ];
+            };
+            terminal = wildosApp {
+              name = "terminal";
+              extraInputs = [ pkgs.lxqt.qtermwidget ];
+            };
+            music = wildosApp {
+              name = "music";
+              extraInputs = [ kde.kdbusaddons qt.qtmultimedia pkgs.taglib ];
+            };
+            videos = wildosApp {
+              name = "videos";
+              extraInputs = [ kde.kdbusaddons pkgs.mpv ];
+            };
+            voice = wildosApp {
+              name = "voice";
+              extraInputs = [ kde.kdbusaddons qt.qtmultimedia pkgs.libopus pkgs.libogg pkgs.libopusenc pkgs.opusfile ];
+              # opusenc.h includes <opus.h> and opusfile.h <ogg/ogg.h>, but
+              # both keep those in Requires.private, out of our include path.
+              nixCflags = "-I${pkgs.libopus.dev}/include/opus -I${pkgs.libogg.dev}/include";
+            };
+            taskmanager = wildosApp {
+              name = "taskmanager";
+              extraInputs = [ kde.libksysguard kde.kcoreaddons kde.kservice ];
+            };
+            pdf = wildosApp {
+              name = "pdf";
+              extraInputs = [ kde.qtkeychain pkgs.qt6Packages.poppler pkgs.speechd ];
+            };
+            # Mail is left out for now: it is written against Debian's
+            # evolution-data-server 3.56 and litehtml 0.8, and nixpkgs ships
+            # newer ones that dropped the Camel and litehtml APIs it uses.
           };
         in
-        {
-          inherit fluent-icons wildos-fonts wildos-ui wildos-files;
-          default = wildos-files;
+        apps // {
+          inherit fluent-icons wildos-fonts wildos-ui;
+          default = apps.files;
         });
 
-      apps = forAllSystems (system: {
-        default = {
+      apps = forAllSystems (system:
+        let
+          names = [ "files" "notes" "archive" "terminal" "music" "videos" "voice" "taskmanager" "pdf" ];
+        in
+        nixpkgs.lib.genAttrs names (name: {
           type = "app";
-          program = "${self.packages.${system}.wildos-files}/bin/wildos-files";
-        };
-      });
+          program = "${self.packages.${system}.${name}}/bin/wildos-${name}";
+        }) // {
+          default = self.apps.${system}.files;
+        });
 
       devShells = forAllSystems (system:
         let
@@ -149,10 +202,7 @@
         in
         {
           default = pkgs.mkShell {
-            inputsFrom = [
-              self.packages.${system}.wildos-ui
-              self.packages.${system}.wildos-files
-            ];
+            inputsFrom = builtins.attrValues (removeAttrs self.packages.${system} [ "default" "fluent-icons" "wildos-fonts" ]);
           };
         });
     };
