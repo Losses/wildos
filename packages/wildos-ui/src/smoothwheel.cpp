@@ -3,7 +3,9 @@
 // Qt Quick moves a list a whole step at each notch of a mouse wheel. Here a
 // notch on a wheel (not a touchpad, which already scrolls smoothly) over a
 // list or page that can scroll that way is eased there instead, in the time
-// Windows takes, and notches that come quickly add up. Anything that does
+// Windows takes, and notches that come quickly add up. A spin faster than a
+// stroll scrolls further a notch, as Windows does, and the easing shortens
+// to keep up. Anything that does
 // its own thing with the wheel is left alone: a slider, a combo box, a web
 // view, a WheelHandler or a MouseArea with onWheel, and the wheel with Ctrl
 // or Shift held, which apps use for zoom and sideways scrolling. Text and
@@ -46,6 +48,16 @@ namespace
 // Windows scrolls three lines a notch, about 100 px of a list.
 constexpr qreal pixelsPerLine = 33;
 constexpr int duration = 220;
+
+// A wheel spun fast covers more ground a notch, as Windows and browsers do:
+// the raw pixels of the last quarter second set a multiplier, from 1 at a
+// stroll to maxAccel at a spin. The easing shortens with it so the list
+// keeps up instead of chasing a quarter second behind.
+constexpr qint64 accelWindow = 250;
+constexpr qreal accelStart = 500;
+constexpr qreal accelRamp = 500;
+constexpr qreal maxAccel = 5;
+constexpr int minDuration = 100;
 
 // The touchpad glide. Its speed is read from the movement over the last
 // tenth of a second before the fingers lifted; slower than minimumSpeed
@@ -145,22 +157,35 @@ public:
             && wheel->source() != Qt::MouseEventNotSynthesized) {
             return true;
         }
-        // A touchpad sends pixels and phases and already moves smoothly.
-        if (!wheel->pixelDelta().isNull() || wheel->phase() != Qt::NoScrollPhase) {
+        // A touchpad sends phases, or pixels of its own. A high-resolution
+        // wheel sends pixels too, but with no phase and not synthesized:
+        // a mouse all the same, and eased like one.
+        const bool isTouchpad = wheel->phase() != Qt::NoScrollPhase
+            || (!wheel->pixelDelta().isNull() && wheel->source() != Qt::MouseEventNotSynthesized);
+        if (isTouchpad) {
             touchpad(window, wheel);
             return false;
         }
         stopGlide();
-        if (wheel->modifiers() != Qt::NoModifier || wheel->angleDelta().y() == 0 || wheel->angleDelta().x() != 0) {
+        if (wheel->modifiers() != Qt::NoModifier) {
             return false;
         }
+        qreal step = 0;
+        if (wheel->angleDelta().y() != 0 && wheel->angleDelta().x() == 0) {
+            step = -wheel->angleDelta().y() / 120.0 * QGuiApplication::styleHints()->wheelScrollLines() * pixelsPerLine;
+        } else if (wheel->pixelDelta().y() != 0 && wheel->pixelDelta().x() == 0) {
+            step = -wheel->pixelDelta().y();
+        } else {
+            return false;
+        }
+        const qreal accel = acceleration(step, qint64(wheel->timestamp()));
+        const int ms = std::max(minDuration, int(duration / std::sqrt(accel)));
         const QPointF scenePos = wheel->position();
-        const qreal step = -wheel->angleDelta().y() / 120.0 * QGuiApplication::styleHints()->wheelScrollLines() * pixelsPerLine;
         for (QQuickItem *item : itemsUnder(window, scenePos)) {
             if (takesWheel(item, wheel->modifiers())) {
                 return false;
             }
-            if (item->inherits("QQuickFlickable") && item->property("interactive").toBool() && scroll(item, step)) {
+            if (item->inherits("QQuickFlickable") && item->property("interactive").toBool() && scroll(item, step * accel, ms)) {
                 return true;
             }
         }
@@ -336,9 +361,29 @@ private:
         return lists;
     }
 
-    // Eases the list by step, adding to where a scroll still under way is
-    // heading. False when it cannot move that way, so the wheel goes on.
-    bool scroll(QQuickItem *flickable, qreal step)
+    // The multiplier for a wheel step of `step` raw pixels arriving at `at`:
+    // how fast the wheel has been turning over the last accelWindow. Signed,
+    // so turning the other way drops the acceleration at once.
+    qreal acceleration(qreal step, qint64 at)
+    {
+        while (!m_wheelSteps.isEmpty() && at - m_wheelSteps.first().first > accelWindow) {
+            m_wheelSteps.removeFirst();
+        }
+        m_wheelSteps.append({at, step});
+        while (m_wheelSteps.size() > 128) {
+            m_wheelSteps.removeFirst();
+        }
+        qreal moved = 0;
+        for (const auto &sample : m_wheelSteps) {
+            moved += sample.second;
+        }
+        const qreal speed = std::abs(moved) * 1000.0 / accelWindow;
+        return std::clamp(1.0 + std::max(0.0, speed - accelStart) / accelRamp, 1.0, maxAccel);
+    }
+
+    // Eases the list by step over ms, adding to where a scroll still under
+    // way is heading. False when it cannot move that way, so the wheel goes on.
+    bool scroll(QQuickItem *flickable, qreal step, int ms)
     {
         qreal top = 0;
         qreal bottom = 0;
@@ -366,7 +411,7 @@ private:
             });
         }
         animation->stop();
-        animation->setDuration(duration);
+        animation->setDuration(ms);
         animation->setStartValue(now);
         animation->setEndValue(target);
         animation->start();
@@ -375,6 +420,7 @@ private:
 
     QHash<QObject *, QPointer<QPropertyAnimation>> m_animations;
     QHash<QObject *, qreal> m_targets;
+    QList<QPair<qint64, qreal>> m_wheelSteps;
     QPointer<QVariantAnimation> m_glide;
     QList<QPointer<QQuickItem>> m_lists;
     bool m_located = false;

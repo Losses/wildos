@@ -170,6 +170,24 @@ class SmoothWheelTest : public QObject
         }
     }
 
+    // A mouse notch: angle only, no phase, not synthesized.
+    void postMouse(int notches)
+    {
+        auto *event = new QWheelEvent(where, window->mapToGlobal(where), QPoint(0, 0), QPoint(0, -120 * notches),
+                                      Qt::NoButton, Qt::NoModifier, Qt::NoScrollPhase, false, Qt::MouseEventNotSynthesized);
+        event->setTimestamp(1000 + clock.elapsed());
+        QCoreApplication::postEvent(window, event);
+    }
+
+    // A high-resolution wheel: pixels only, no phase, not synthesized.
+    void postMousePixels(int pixels)
+    {
+        auto *event = new QWheelEvent(where, window->mapToGlobal(where), QPoint(0, -pixels), QPoint(0, 0),
+                                      Qt::NoButton, Qt::NoModifier, Qt::NoScrollPhase, false, Qt::MouseEventNotSynthesized);
+        event->setTimestamp(1000 + clock.elapsed());
+        QCoreApplication::postEvent(window, event);
+    }
+
 private Q_SLOTS:
     void initTestCase()
     {
@@ -332,6 +350,54 @@ private Q_SLOTS:
         qInfo().noquote() << "end" << end() << "came to rest at" << rest << "steps back" << back << "worst" << worst;
         QCOMPARE(back, 0);
         QCOMPARE(rest, end());
+    }
+
+    // One notch still scrolls three lines, eased, as before.
+    void mouseNotch()
+    {
+        postMouse(1);
+        frames(400);
+        const qreal rest = flick->property("contentY").toReal();
+        qInfo().noquote() << "one notch came to rest at" << rest;
+        QVERIFY(std::abs(rest - 99.0) < 2.0);
+    }
+
+    // A fast spin covers more ground than the same notches at a stroll.
+    void mouseSpinAccelerates()
+    {
+        for (int i = 0; i < 10; ++i) {
+            postMouse(1);
+            QTest::qWait(20);
+            QCoreApplication::processEvents();
+        }
+        frames(600);
+        const qreal fast = flick->property("contentY").toReal();
+        flick->setProperty("contentY", 0.0);
+        frames(300);
+        for (int i = 0; i < 10; ++i) {
+            postMouse(1);
+            frames(300);
+        }
+        const qreal slow = flick->property("contentY").toReal();
+        qInfo().noquote() << "ten notches spun" << fast << "strolled" << slow;
+        QVERIFY(std::abs(slow - 990.0) < 2.0);
+        QVERIFY(fast > slow * 1.8);
+    }
+
+    // A high-resolution wheel is eased and accelerated, not left as raw
+    // flicks that stop dead between events.
+    void mousePixelsEase()
+    {
+        for (int i = 0; i < 30; ++i) {
+            postMousePixels(12);
+            QTest::qWait(8);
+            QCoreApplication::processEvents();
+        }
+        frames(600);
+        const qreal rest = flick->property("contentY").toReal();
+        qInfo().noquote() << "high-resolution wheel came to rest at" << rest;
+        QVERIFY(rest > 360.0);
+        QVERIFY(rest < 360.0 * 5.0 + 100.0);
     }
 };
 
